@@ -305,6 +305,18 @@ Generate a new random password of at least 20 characters for each account, never
 python3 -c "import bcrypt, getpass; print(bcrypt.hashpw(getpass.getpass().encode(), bcrypt.gensalt(12)).decode())"
 ```
 
+### Changing a test-account password: three places, same session
+
+Each staging test password lives in three places, and they must agree:
+
+1. this file (its bcrypt hash),
+2. the GitHub environment `staging-e2e` secret in `ketch-app` (`E2E_ADMIN_PASSWORD`, `E2E_FAMILY_PASSWORD` or `E2E_SOLO_PASSWORD`),
+3. the staging database, set by running this script with `--apply-test-passwords-only`.
+
+Change all three together, then re-run `e2e-staging`. Never change a test password only in the app or only in the database: the next sync or reset puts this file's hash back, and the e2e suite fails with `API login for <role> returned 401`. That happened on 2026-12-03: all three passwords had been changed on staging in an earlier session and the `solo` account's stopped matching its secret. A reset with `--apply-test-passwords-only` fixed it (kctc-docs `registers/pl_state_manual.md`, R-0012).
+
+Run this script only from an up-to-date clone (`git pull` on `staging` first). A clone from before `9868302` has no test-password step and leaves production hashes on the test accounts after a sync.
+
 ### What the script refuses
 
 All of these stop the run in pre-flight, before anything changes, and print no email, hash or password:
