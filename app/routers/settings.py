@@ -1,4 +1,5 @@
 import html
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -7,12 +8,18 @@ from sqlalchemy.orm import Session
 from app.core.audit import log_action
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin, get_current_user
-from app.core.email import send_raw_email
+from app.core.email import send_raw_email, send_waiver_url_changed_email
+from app.core.waiver_url import (
+    WAIVER_SIGNUP_URL_KEY, WaiverUrlError, get_stored_waiver_url, get_waiver_signup_url,
+    validate_waiver_url,
+)
 from app.models.models import Hour, Project, User, Household, Setting, RewardEmail, RewardTag
 from sqlalchemy import func, desc
 from datetime import date, datetime
 
 router = APIRouter(prefix="/settings", tags=["settings"])
+
+log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -61,6 +68,8 @@ class WaiverSettingsUpdate(BaseModel):
     waiver_cutoff_date:        str   # ISO date
     waiver_reminder_subject:   str
     waiver_reminder_body:      str
+    # BL-0061. Optional so an older client that omits it leaves the URL unchanged (UX §7.8).
+    waiver_signup_url:         str | None = None
 
 
 class SendWaiverRemindersRequest(BaseModel):
@@ -558,6 +567,8 @@ def get_waiver_settings(
         "waiver_cutoff_date":      cutoff_str,
         "waiver_reminder_subject": get_setting(db, "waiver_reminder_subject"),
         "waiver_reminder_body":    get_setting(db, "waiver_reminder_body"),
+        # Effective value: FR-1 default if unset or invalid (FR-5d).
+        "waiver_signup_url":       get_waiver_signup_url(db),
         "current":  current,
         "expired":  expired,
         "missing":  missing,
@@ -571,13 +582,67 @@ def update_waiver_settings(
     db: Session = Depends(get_db),
     _admin: User = Depends(get_current_admin),
 ):
+    # BL-0061: validate the URL BEFORE the first set_setting, because set_setting commits
+    # each call; an invalid URL must leave every setting unchanged (FR-5a, UX §7.4).
+    new_url = None
+    if payload.waiver_signup_url is not None:
+        try:
+            new_url = validate_waiver_url(payload.waiver_signup_url)
+        except WaiverUrlError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    url_changed = False
+    old_url = get_stored_waiver_url(db)
+    if new_url is not None and new_url != old_url:
+        # Value and its audit entry in one transaction (FR-5 / SR-17: old and new value).
+        row = db.query(Setting).filter(Setting.key == WAIVER_SIGNUP_URL_KEY).first()
+        if row:
+            row.value = new_url
+        else:
+            db.add(Setting(key=WAIVER_SIGNUP_URL_KEY, value=new_url))
+        shown_old = old_url if old_url is not None else "(not set)"
+        log_action(db, user_id=_admin.user_id, action="update", entity_type="settings",
+            details={
+                "summary": f"Changed waiver sign-up page URL from {shown_old} to {new_url}",
+                "setting": WAIVER_SIGNUP_URL_KEY,
+                "old": old_url,
+                "new": new_url,
+            })
+        db.commit()
+        url_changed = True
+
     set_setting(db, "waiver_cutoff_date",      payload.waiver_cutoff_date)
     set_setting(db, "waiver_reminder_subject",  payload.waiver_reminder_subject)
     set_setting(db, "waiver_reminder_body",     payload.waiver_reminder_body)
     log_action(db, user_id=_admin.user_id, action="update", entity_type="settings",
         details={"summary": f"Updated waiver settings (cutoff: {payload.waiver_cutoff_date})"})
     db.commit()
-    return {"detail": "Waiver settings saved"}
+
+    if url_changed:
+        _notify_other_admins_of_url_change(db, _admin, old_url, new_url)
+
+    return {
+        "detail": "Waiver settings saved",
+        "waiver_signup_url": get_waiver_signup_url(db),
+        "waiver_signup_url_changed": url_changed,
+    }
+
+
+def _notify_other_admins_of_url_change(db: Session, changed_by: User, old_url: str | None, new_url: str) -> None:
+    """FR-5c / SR-17: email every other active admin. A failed send never undoes the save."""
+    admins = (
+        db.query(User)
+        .filter(User.is_admin == 1, User.is_active == 1, User.user_id != changed_by.user_id)
+        .all()
+    )
+    by = f"{changed_by.firstname} {changed_by.lastname}".strip() or changed_by.email
+    for a in admins:
+        if not a.email or "placeholder.invalid" in a.email:
+            continue
+        try:
+            send_waiver_url_changed_email(a.email, a.firstname, by, old_url or "(not set)", new_url)
+        except Exception as exc:
+            log.warning("Waiver URL change notice not sent to admin user_id=%s: %s", a.user_id, type(exc).__name__)
 
 
 @router.post("/waiver/send")
