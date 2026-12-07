@@ -22,7 +22,7 @@ Add a test for every router change. Tests must not need MySQL.
 - Every mutating endpoint calls `log_action()` from `app/core/audit.py`; `action` strings are the canonical vocabulary (e.g. `approved`).
 - `is_admin` is always loaded from DB, never trusted from the JWT.
 - Refresh token is an opaque rotating value in an HttpOnly cookie (ADR-0001); access token is short-lived JWT.
-- Swagger / ReDoc are disabled when `ENVIRONMENT=production`.
+- `ENVIRONMENT` is required (no default; startup fails if unset or blank, BL-0055). Swagger / ReDoc are disabled when `ENVIRONMENT=production`; email redirect (BL-0038) and web push (BL-0056) are active-only-in-production guards on the same exact value.
 - Email: `_send()` tries ZeptoMail → Resend → SMTP. Railway blocks SMTP.
 - `nl_query.py` has a hand-maintained `SCHEMA_CONTEXT` that drifts from the ORM (TD-0007); `FORBIDDEN_PATTERNS` + `ALLOWED_TABLES` are security-relevant (SEC-0012).
 - Hours: 24h per-entry and per-day caps; future service dates rejected; `credit_year` drives all reports.

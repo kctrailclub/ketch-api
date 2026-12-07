@@ -1,5 +1,6 @@
 import warnings
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -56,9 +57,21 @@ class Settings(BaseSettings):
     # (strava.GPX_MAX_BYTES = 20 MB). Env: MAX_REQUEST_BODY_BYTES.
     max_request_body_bytes: int = 20 * 1024 * 1024
 
-    # Environment: "staging" or "production" (controls Swagger docs visibility)
-    environment: str = "production"
+    # Environment: "staging" or "production". REQUIRED, no default (BL-0055): a missing value
+    # must fail startup rather than silently behave as production. Controls Swagger docs
+    # visibility, the BL-0038 email redirect and the BL-0056 web-push guard, all of which
+    # treat only the exact value "production" as production. The value is deliberately not
+    # restricted to an enum: any other string is non-production and fails safe (guarded).
+    environment: str
 
+    @field_validator("environment")
+    @classmethod
+    def _environment_not_blank(cls, v: str) -> str:
+        # A present-but-empty ENVIRONMENT= would otherwise satisfy "required" and be
+        # treated as non-production by the guards without ever being noticed.
+        if not v.strip():
+            raise ValueError("ENVIRONMENT must not be blank (use 'production' or 'staging')")
+        return v
 
     class Config:
         env_file = ".env"

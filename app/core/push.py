@@ -5,13 +5,31 @@ from pywebpush import webpush, WebPushException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.email import _is_production  # same exact-"production" test as the BL-0038 email guard
 from app.models.models import PushSubscription
 
 log = logging.getLogger(__name__)
 
+_blocked_logged = False
+
 
 def send_push_to_user(db: Session, user_id: int, title: str, body: str, url: str | None = None) -> int:
-    """Send a push notification to all subscriptions for a user. Returns count sent."""
+    """Send a push notification to all subscriptions for a user. Returns count sent.
+
+    BL-0056: sends only when ENVIRONMENT is exactly "production" (mirrors the BL-0038 email
+    guard), so a VAPID key mix-up cannot reach members' devices from staging. Outside
+    production this is a no-op that returns 0 (logged once per process at WARNING).
+    """
+    global _blocked_logged
+    if not _is_production():
+        if not _blocked_logged:
+            log.warning(
+                "PUSH BLOCKED: environment=%r is not production; web push is disabled "
+                "(logged once per process)", settings.environment,
+            )
+            _blocked_logged = True
+        return 0
+
     if not settings.vapid_private_key or not settings.vapid_public_key:
         return 0
 
