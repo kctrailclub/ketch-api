@@ -171,17 +171,43 @@ def send_raw_email(to: str, subject: str, body: str) -> None:
     _send(to, subject, html)
 
 
-def send_registration_confirmation(to: str, firstname: str) -> None:
+def send_registration_confirmation(to: str, firstname: str, waiver_signup_url: str) -> None:
+    """Registration Confirmation Email (FR-3). Paragraph 3 copy: UX Recommendation §3.2.
+
+    `waiver_signup_url` comes from app.core.waiver_url.get_waiver_signup_url (validated at
+    read time, SR-16) and is escaped here as well, quotes included, because it lands inside
+    href="..." (SR-16). No target attribute in email (UX §3.3).
+    """
     safe_name = html_mod.escape(firstname)
+    safe_url = html_mod.escape(waiver_signup_url, quote=True)
     html = f"""
     <p>Hi {safe_name},</p>
     <p>Thank you for requesting an account on <strong>{settings.app_name}</strong>. Your request has been submitted and will be reviewed by an admin.</p>
-    <p><strong>Before you can volunteer, please complete the KCTC Volunteer Waiver on the
-    <a href="https://ken-carylranch.org">Ken-Caryl Ranch website</a>.</strong>
+    <p><strong>Before you can volunteer, please complete the KCTC Volunteer Waiver on the Ken-Caryl Ranch <a href="{safe_url}">Trail Club sign-up and volunteer waiver page</a>.</strong>
     Your registration will be reviewed once your waiver is on file.</p>
     <p>You'll receive an invite email once your account is approved.</p>
     """
     _send(to, f"Registration received — {settings.app_name}", html)
+
+
+def send_waiver_url_changed_email(to: str, firstname: str, changed_by: str, old_url: str, new_url: str) -> None:
+    """FR-5c / SR-17: tell the other admins that the Waiver Sign-up Page URL changed.
+
+    The URLs are shown as text, not links: the email asks the admin to check the change,
+    and a reader should not be one click from the new page because of this email.
+    """
+    safe_name = html_mod.escape(firstname)
+    safe_by = html_mod.escape(changed_by)
+    safe_old = html_mod.escape(old_url, quote=True)
+    safe_new = html_mod.escape(new_url, quote=True)
+    html = f"""
+    <p>Hi {safe_name},</p>
+    <p>{safe_by} changed the Waiver Sign-up Page URL on <strong>{settings.app_name}</strong>. New applicants are now sent to the new address on the Request account confirmation screen and in the confirmation email.</p>
+    <p><strong>Previous:</strong> <code>{safe_old}</code><br>
+       <strong>New:</strong> <code>{safe_new}</code></p>
+    <p>If you did not expect this change, check it under Reports &gt; Waiver Status &gt; Settings, and the audit log.</p>
+    """
+    _send(to, f"Waiver sign-up link changed — {settings.app_name}", html)
 
 
 def send_hours_logged_email(to: str, firstname: str, hours: float, project_name: str, service_date: str) -> None:
