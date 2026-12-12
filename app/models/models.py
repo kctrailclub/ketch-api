@@ -100,9 +100,15 @@ class RegistrationRequest(Base):
     lastname     = Column(String(100), nullable=False)
     email        = Column(String(255), nullable=False)
     phone        = Column(String(20), nullable=False, default="")
+    # EP-0069 (BL-0062 / BL-0063). Personal data with a retention limit (DEC-0029,
+    # app/core/retention.py): NULL means "never submitted" (older rows) or "cleared".
+    household_address = Column(String(255), nullable=True)
+    under_18     = Column(Integer, nullable=True)
     status       = Column(Enum("pending", "approved", "rejected"), nullable=False, default="pending")
     reviewed_by  = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     reviewed_at  = Column(DateTime, nullable=True)
+    # Set only when the system (not an admin) decides the request, e.g. FR-22 expiry.
+    review_note  = Column(String(100), nullable=True)
     created      = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 

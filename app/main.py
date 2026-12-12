@@ -1,15 +1,18 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
 
 from app.core.config import settings
 from app.core.database import SessionLocal
+from app.core.retention import run_registration_retention_job
 from app.routers import audit, auth, households, hours, nl_query, notifications, projects, push, resources, strava, users, registrations
 from app.routers import settings as settings_router
 
@@ -37,8 +40,27 @@ async def lifespan(app: FastAPI):
         id="daily_trails_sync",
         replace_existing=True,
     )
+    # Registration retention (DEC-0029, FR-20 – FR-23). Daily, plus one catch-up run shortly
+    # after each start so rows that fell due while the app was down are handled (FR-23).
+    # The delay keeps the run off the startup path. Idempotent, so overlapping runs on
+    # more than one instance are harmless (ADR-0007).
+    scheduler.add_job(
+        run_registration_retention_job,
+        CronTrigger(hour=4, minute=17, timezone="UTC"),
+        kwargs={"trigger": "scheduled"},
+        id="registration_retention_daily",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        run_registration_retention_job,
+        DateTrigger(run_date=datetime.now(timezone.utc) + timedelta(minutes=2)),
+        kwargs={"trigger": "startup"},
+        id="registration_retention_startup",
+        replace_existing=True,
+    )
     scheduler.start()
-    log.info("APScheduler started — daily Trails Challenge sync at 03:00 UTC")
+    log.info("APScheduler started — daily Trails Challenge sync at 03:00 UTC; "
+             "registration retention daily at 04:17 UTC and 2 minutes after startup")
     yield
     scheduler.shutdown(wait=False)
     log.info("APScheduler stopped")
